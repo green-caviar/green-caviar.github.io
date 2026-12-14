@@ -1,7 +1,6 @@
 // 案C「鳥瞰・朱の道」の画面。下の余白に、選んだ1本の時間を大きく、その道の「見晴らしの並び」を1本の帯で見せる。
 import { createApp, AREAS, fmtKm, fmtNum, mod } from './core.js';
 import { gradientCSS, rampColor, routeEdges, farthestPoint } from './look.js';
-import { routePhoto } from './photo.js';
 import { C, createMap, addLayers, setArea, setStart, setRoutes, setOverlay, styleNav, setTerrain } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,6 +36,7 @@ function renderPlaces() {
 
 // ── 候補のカード（横にめくる。めくると地図の道も切り替わる） ──
 let shown = null; // いま並べている routes
+const PHOTOS = new URL('../data/photos/', import.meta.url).href;
 let scrolling = false;
 const DIRS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
 function direction(route) {
@@ -75,19 +75,16 @@ function shapeSVG(route, json) {
 function renderCards(routes, json) {
   shown = routes;
   const best = routes.length > 1 ? routes.reduce((b, r, i) => ((r.viewScore ?? -1) > (routes[b].viewScore ?? -1) ? i : b), 0) : -1;
-  const used = new Set();
-  let chain = Promise.resolve(); // カードの順に探し、同じ写真を2枚に使わない
   const cards = routes.map((r, i) => {
+    // 写真は前もって選んでサイトに置いたもの（pipeline/build_stations.mjs）。読めるまではルートの形の絵
     const photo = h('div', { class: 'ph-wrap' }, shapeSVG(r, json));
-    chain = chain.then(() => routePhoto(json, r, used)).then((p) => {
-      if (p) used.add(p.id);
-      if (!p || shown !== routes) return;
-      const img = h('img', { src: p.url, alt: `${direction(r)}の道の写真`, loading: 'lazy', decoding: 'async' });
-      photo.dataset.kind = p.kind;
+    const p = r.photo;
+    if (p?.file) {
+      const img = h('img', { src: PHOTOS + p.file, alt: `${direction(r)}の道の写真`, decoding: 'async' });
       img.addEventListener('load', () => photo.classList.add('has-photo'));
       photo.prepend(img);
       photo.append(h('a', { class: 'by', href: p.page, target: '_blank', rel: 'noopener' }, p.by ? `© ${p.by}` : 'Mapillary'));
-    });
+    }
     return h('article', { class: 'card', 'data-cand': i, on: { click: (ev) => { if (!ev.target.closest('a')) app.selectRoute(i, true); } } },
       h('div', { class: 'card-top' },
         photo,
@@ -111,7 +108,7 @@ function renderCards(routes, json) {
       if (i !== app.state.selected) app.selectRoute(i, true);
     }, 90);
   }, { passive: true });
-  $('detail').replaceChildren(h('p', { class: 'sheet-title' }, '歩く道を選ぶ'), list);
+  $('detail').replaceChildren(list);
 }
 
 function kmParts(m) {
@@ -175,6 +172,12 @@ const ui = {
   },
   message(t) { $('msg').textContent = t; },
   start(ll) { setStart(map, ll); },
+  stations(list, sel) {
+    $('stations').replaceChildren(...list.map((st) => h('button', {
+      type: 'button', class: 'st', 'aria-pressed': String(st.id === sel), on: { click: () => app.selectStation(st.id) },
+    }, st.name)));
+    if (list.length) $('stations').append(h('span', { class: 'st-from' }, 'から歩く'));
+  },
   routes(routes, sel) {
     const json = app?.state.json;
     setRoutes(map, routes, sel, json);
@@ -237,4 +240,3 @@ $('btn-walks').addEventListener('click', () => ($('walks').hidden ? app.openWalk
 $('btn-walks-close').addEventListener('click', () => ui.walks(null));
 $('btn-replay-close').addEventListener('click', () => app.stopReplay());
 renderPlaces();
-mod('route');
