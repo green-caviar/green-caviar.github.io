@@ -45,7 +45,7 @@ function levelOf(r, g, b) {
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** stops: ['#hex', ...]（等間隔）。alpha: [狭い端, 開けた端]（0〜1） */
-function makeLUT(stops, alpha = [1, 1]) {
+function makeLUT(stops, alpha = [1, 1], gamma = 1) {
   const cs = stops.map(hex);
   const lut = new Uint8ClampedArray(LEVELS * 4);
   for (let i = 0; i < LEVELS; i++) {
@@ -54,7 +54,7 @@ function makeLUT(stops, alpha = [1, 1]) {
     const k = Math.min(cs.length - 2, Math.floor(f));
     const u = f - k;
     for (let j = 0; j < 3; j++) lut[i * 4 + j] = cs[k][j] + u * (cs[k + 1][j] - cs[k][j]);
-    lut[i * 4 + 3] = 255 * (alpha[0] + t * (alpha[1] - alpha[0]));
+    lut[i * 4 + 3] = 255 * (alpha[0] + t ** gamma * (alpha[1] - alpha[0])); // gamma > 1 で暗い（狭い）点ほど早く透ける
   }
   return lut;
 }
@@ -66,8 +66,8 @@ async function blankTile() {
 }
 
 /** name:// の protocol で、見晴らしのタイルを stops の色に塗り替えて返す */
-export function registerViewmapRecolor(name, stops, alpha) {
-  const lut = makeLUT(stops, alpha);
+export function registerViewmapRecolor(name, stops, alpha, gamma) {
+  const lut = makeLUT(stops, alpha, gamma);
   maplibregl.addProtocol(name, async (params, abort) => {
     const [z, x, y] = params.url.replace(`${name}://`, '').split('/').map(Number);
     let res;
