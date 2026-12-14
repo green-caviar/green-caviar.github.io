@@ -16,7 +16,7 @@ export const C = {
 const LOW_ZOOM_FADE = ['interpolate', ['linear'], ['zoom'], 9, 0.6, 12, 0.9, 13, 1];
 
 export function createMap(container) {
-  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.45, 1]);
+  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.05, 1], 2.2); // 暗い点ほど透けて小さく見える（2026-12-14 本人）
   const dem = registerDem('dem-c');
   const map = new maplibregl.Map({
     container,
