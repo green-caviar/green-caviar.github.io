@@ -50,6 +50,13 @@ body[data-view="tokyo"] .msg { display: none; }
 
 .detail:empty { display: none; }
 /* 候補：横にめくるカード（隣のカードが少しのぞく） */
+.stations { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; margin: 0 0 10px; }
+.stations:empty { display: none; }
+.st { min-height: var(--tap); padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--sub);
+  font-family: var(--mincho); font-weight: 700; font-size: 19px; letter-spacing: 0.06em; }
+.st[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.stations .st:only-of-type { border-bottom-color: transparent; }
+.st-from { color: var(--sub); font-size: 13px; }
 .sheet-title { margin: 0 0 10px; font-family: var(--mincho); font-weight: 700; font-size: 19px; letter-spacing: 0.08em; }
 .cards {
   display: flex; gap: 10px; margin: 0 -20px; padding: 2px 20px 4px;

@@ -1,9 +1,10 @@
 // 画面の流れ（見た目は app.js の ui に任せる）。dev/design/shared/core.js から本番へ移したもの。
-// 東京都 → 場所 → 地図をタップ（出発地点）→ 候補を選ぶ → 歩く（nav.js）→ 記録 → 3D（replay.js）
+// 東京都 → 場所 → 駅（出発地点。ルートは前もって作った data/stations.json）→ 候補を選ぶ → 歩く（nav.js）→ 記録 → 3D（replay.js）
 // ui が受け取る呼び出し：
 //   area(area|null)            場所が変わった
 //   message(text)              状態の短い文（空文字で消す）
 //   start(lonlat|null)         出発地点
+//   stations(list, selectedId) その場所の駅（出発地点の候補）
 //   routes(routes, selected)   候補（選んだ添字）
 //   walking(on)                歩く画面に入る／出る
 //   navUpdate(st)              nav.js の状態（progressRatio・remainingM・remainingMin・offRoute・done・following など）
@@ -16,8 +17,9 @@ export const AREAS = [
   { id: 'kunitachi', name: '国立周辺', center: [139.4410, 35.6900], radiusKm: 3.5 },
   { id: 'seiseki', name: '聖蹟桜ヶ丘', center: [139.4470, 35.6480], radiusKm: 3.0 },
 ];
-const MINUTES = [15, 30, 60];
-const SPEED = 80;
+const STATIONS_URL = new URL('../stations.json', AREA_DATA).href;
+let stationsP = null;
+const loadStations = () => (stationsP ??= fetch(STATIONS_URL).then((r) => (r.ok ? r.json() : { stations: [] })).then((j) => j.stations || []).catch(() => []));
 
 const modCache = {};
 export function mod(name) {
@@ -47,7 +49,7 @@ export const fmtNum = (v) => (v === null || v === undefined || Number.isNaN(v) ?
 export function createApp(map, ui, o = {}) {
   const state = {
     area: null, graph: null, graphFor: null, json: null,
-    start: null, routes: [], selected: -1, nav: null, replay: null, token: 0,
+    start: null, station: null, stations: [], routes: [], selected: -1, nav: null, replay: null, token: 0,
   };
 
   const tokyoView = () => map.fitBounds(TOKYO_BOUNDS, {
@@ -56,6 +58,7 @@ export function createApp(map, ui, o = {}) {
 
   function clearRoutes() {
     state.start = null;
+    state.station = null;
     state.routes = [];
     state.selected = -1;
     ui.start(null);
@@ -65,6 +68,8 @@ export function createApp(map, ui, o = {}) {
   async function selectArea(id) {
     const token = ++state.token;
     clearRoutes();
+    state.stations = [];
+    ui.stations([], null);
     state.area = AREAS.find((a) => a.id === id) || null;
     ui.area(state.area);
     history.replaceState(null, '', state.area ? `#${state.area.id}` : location.pathname + location.search);
@@ -75,59 +80,39 @@ export function createApp(map, ui, o = {}) {
     }
     const area = state.area;
     map.fitBounds(areaBounds(area), { padding: ui.padding(), duration: 1200, ...(o.areaCamera ? o.areaCamera(area) : {}) });
-    if (state.graphFor === area.id && state.graph) {
-      ui.message('地図をタップして出発地点');
-      return;
-    }
-    state.graph = null;
-    state.graphFor = null;
-    state.json = null;
     ui.message('道を読み込み中');
-    let json = null;
-    try {
-      const res = await fetch(`${AREA_DATA}${area.id}.json`);
-      if (res.ok) json = await res.json();
-    } catch (e) {
-      console.warn(e);
+    let json = state.graphFor === area.id ? state.json : null;
+    if (!json) {
+      try {
+        const res = await fetch(`${AREA_DATA}${area.id}.json`);
+        if (res.ok) json = await res.json();
+      } catch (e) {
+        console.warn(e);
+      }
     }
+    const all = await loadStations();
     if (token !== state.token) return;
     if (!json) { ui.message(`${area.name}の道のデータがまだありません`); return; }
-    const route = await mod('route');
-    if (token !== state.token) return;
-    if (!route?.loadArea) { ui.message('ルートの提案は準備中です'); return; }
-    try {
-      state.graph = route.loadArea(json);
-      state.graphFor = area.id;
-      state.json = json;
-      ui.message('地図をタップして出発地点');
-    } catch (e) {
-      console.error(e);
-      ui.message('道のデータを読めませんでした');
-    }
+    state.json = json;
+    state.graph = json; // 確かめ用の sanpoReady が見る
+    state.graphFor = area.id;
+    state.stations = all.filter((st) => st.area === area.id);
+    if (!state.stations.length) { ui.message(`${area.name}には駅のルートがまだありません`); return; }
+    ui.message('');
+    selectStation(state.stations[0].id);
   }
 
-  async function suggestFrom(lonlat) {
-    if (!state.graph) return;
-    const route = await mod('route');
-    if (!route?.suggestLoops) { ui.message('ルートの提案は準備中です'); return; }
-    const token = state.token;
-    clearRoutes();
-    state.start = lonlat;
-    ui.start(lonlat);
-    ui.message('探しています');
-    await new Promise((r) => setTimeout(r, 30));
-    let routes = [];
-    try {
-      routes = (await route.suggestLoops(state.graph, lonlat, { minutes: MINUTES, speed: SPEED })) || [];
-    } catch (e) {
-      console.error(e);
-    }
-    if (token !== state.token) return;
-    state.routes = routes;
-    if (!routes.length) { ui.message('ここからは周回が見つかりません'); return; }
-    ui.message('');
-    selectRoute(Math.min(1, routes.length - 1), o.fitSelectedOnly);
-    if (!o.fitSelectedOnly) fit(routes);
+  /** 駅を選ぶ：前もって作った3本のルートを候補にする */
+  function selectStation(id) {
+    const st = state.stations.find((x) => x.id === id);
+    if (!st || state.nav || state.replay) return;
+    state.station = st;
+    state.start = st.at;
+    state.routes = st.routes;
+    ui.start(st.at);
+    ui.stations(state.stations, st.id);
+    selectRoute(Math.min(1, st.routes.length - 1), o.fitSelectedOnly);
+    if (!o.fitSelectedOnly) fit(st.routes);
   }
 
   function fit(routes) {
@@ -164,7 +149,10 @@ export function createApp(map, ui, o = {}) {
         if (other) selectArea(other.id);
         return;
       }
-      suggestFrom(lonlat);
+      const near = state.stations
+        .map((st) => { const q = map.project(st.at); return { st, d: Math.hypot(q.x - e.point.x, q.y - e.point.y) }; })
+        .sort((x, y) => x.d - y.d)[0];
+      if (near && near.d < 40) selectStation(near.st.id);
     });
     const fromHash = location.hash.slice(1);
     if (AREAS.some((a) => a.id === fromHash)) selectArea(fromHash);
@@ -184,7 +172,7 @@ export function createApp(map, ui, o = {}) {
     ui.walking(true);
     try {
       state.nav = nav.startNav(map, r, {
-        areaId: state.area?.id, areaName: state.area?.name, ui: false, followZoom: 16,
+        areaId: state.area?.id, areaName: state.station?.name || state.area?.name, ui: false, followZoom: 16,
         simulate: simulate || (new URLSearchParams(location.search).get('sim') ? { timeScale: 30 } : undefined),
       });
       state.nav.onUpdate((st) => ui.navUpdate(st));
@@ -249,8 +237,8 @@ export function createApp(map, ui, o = {}) {
   // 確かめ用（スクリーンショットのスクリプトから呼ぶ）
   window.sanpoMap = map;
   window.sanpoSelectArea = selectArea;
-  window.sanpoReady = () => !!state.graph;
+  window.sanpoReady = () => !!state.routes.length;
   window.sanpoSimWalk = () => startWalk({ timeScale: 30, offRouteAt: 0.9 });
 
-  return { state, selectArea, selectRoute, startWalk, stopWalk, openWalks, replayWalk, stopReplay, tokyoView };
+  return { state, selectArea, selectStation, selectRoute, startWalk, stopWalk, openWalks, replayWalk, stopReplay, tokyoView };
 }
