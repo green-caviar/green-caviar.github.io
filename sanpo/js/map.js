@@ -12,11 +12,14 @@ export const C = {
   ramp: ['#731C0B', '#A5331A', '#C45131', '#E07A55', '#F4A983'], // 朱：狭い（暗い）→ 開けた（明るい）。2026-12-14 本人の判断で向きを逆にした
 };
 
-// 東京都全体では一面の朱が重く見えるので、引いた所では少し透かす
-const LOW_ZOOM_FADE = ['interpolate', ['linear'], ['zoom'], 9, 0.6, 12, 0.9, 13, 1];
+// 引いた縮尺では、狭い所を強く透かし（VIEWMAP_GAMMA）、下の地図を少し暗くして、開けた所が光って見えるようにする
+// （2026-12-15 本人「引いた時ほど見晴らしがいいところがわかりにくい」→ 案B）
+const VIEWMAP_OPACITY = 1;
+const VIEWMAP_GAMMA = (z) => (z <= 10 ? 5 : z <= 12 ? 3.5 : 2.2);
+const PALE_DIM = ['interpolate', ['linear'], ['zoom'], 9, 0.72, 13, 1];
 
 export function createMap(container) {
-  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.05, 1], 2.2); // 暗い点ほど透けて小さく見える（2026-12-14 本人）
+  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.05, 1], VIEWMAP_GAMMA); // 暗い点ほど透けて小さく見える（2026-12-14 本人）
   const dem = registerDem('dem-c');
   const map = new maplibregl.Map({
     container,
@@ -30,10 +33,10 @@ export function createMap(container) {
       },
       layers: [
         { id: 'bg', type: 'background', paint: { 'background-color': C.ground } },
-        { id: 'pale', type: 'raster', source: 'pale', paint: { 'raster-saturation': -0.45, 'raster-contrast': -0.1, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 13, 0.5] } },
+        { id: 'pale', type: 'raster', source: 'pale', paint: { 'raster-saturation': -0.45, 'raster-contrast': -0.1, 'raster-brightness-max': PALE_DIM, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 13, 0.5] } },
         { id: 'shade', type: 'hillshade', source: 'shade',
           paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 9, 0.55, 13, 0.85], 'hillshade-shadow-color': C.shadow, 'hillshade-highlight-color': '#FFFFFF', 'hillshade-accent-color': '#58705E', 'hillshade-illumination-direction': 315 } },
-        { id: 'viewmap', type: 'raster', source: 'viewmap', paint: { 'raster-opacity': LOW_ZOOM_FADE, 'raster-opacity-transition': { duration: 600 }, 'raster-fade-duration': 0 } },
+        { id: 'viewmap', type: 'raster', source: 'viewmap', paint: { 'raster-opacity': VIEWMAP_OPACITY, 'raster-opacity-transition': { duration: 600 }, 'raster-fade-duration': 0 } },
       ],
     },
     bounds: TOKYO_BOUNDS, fitBoundsOptions: { padding: { top: 60, bottom: 300, left: 10, right: 10 } },
@@ -90,7 +93,7 @@ export function setRoutes(map, routes, selected, json) {
     features: r ? [{ type: 'Feature', properties: { i: selected, selected: true }, geometry: { type: 'LineString', coordinates: r.coords } }] : [],
   });
   map.getSource('ds-edges').setData(r ? routeEdges(json, r) : EMPTY);
-  map.setPaintProperty('viewmap', 'raster-opacity', r ? 0.1 : LOW_ZOOM_FADE);
+  map.setPaintProperty('viewmap', 'raster-opacity', r ? 0.1 : VIEWMAP_OPACITY);
 }
 
 export function setOverlay(map, on) {
