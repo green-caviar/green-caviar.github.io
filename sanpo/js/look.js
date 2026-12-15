@@ -67,7 +67,14 @@ async function blankTile() {
 
 /** name:// の protocol で、見晴らしのタイルを stops の色に塗り替えて返す */
 export function registerViewmapRecolor(name, stops, alpha, gamma) {
-  const lut = makeLUT(stops, alpha, gamma);
+  // gamma は数か、ズームを受けて数を返す関数（引いた縮尺ほど暗い点を強く透かす、など）
+  const gammaAt = typeof gamma === 'function' ? gamma : () => gamma;
+  const luts = new Map();
+  const lutAt = (z) => {
+    const g = gammaAt(z);
+    if (!luts.has(g)) luts.set(g, makeLUT(stops, alpha, g));
+    return luts.get(g);
+  };
   maplibregl.addProtocol(name, async (params, abort) => {
     const [z, x, y] = params.url.replace(`${name}://`, '').split('/').map(Number);
     let res;
@@ -83,6 +90,7 @@ export function registerViewmapRecolor(name, stops, alpha, gamma) {
     cx.drawImage(bmp, 0, 0);
     const img = cx.getImageData(0, 0, bmp.width, bmp.height);
     const d = img.data;
+    const lut = lutAt(z);
     for (let i = 0; i < d.length; i += 4) {
       if (d[i + 3] === 0) continue;
       const lv = levelOf(d[i], d[i + 1], d[i + 2]) * 4;
