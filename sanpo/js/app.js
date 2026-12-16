@@ -1,4 +1,4 @@
-// 案C「鳥瞰・朱の道」の画面。下の余白に、選んだ1本の時間を大きく、その道の「見晴らしの並び」を1本の帯で見せる。
+// 案C「鳥瞰」（闇と光）の画面。下の余白に、選んだ1本の時間を大きく、その道の「見晴らしの並び」を1本の帯で見せる。
 import { createApp, AREAS, fmtKm, fmtNum, mod } from './core.js';
 import { rampColor, routeEdges, farthestPoint } from './look.js';
 import { C, createMap, addLayers, setArea, setStart, setRoutes, setOverlay, styleNav, setTerrain } from './map.js';
@@ -15,7 +15,7 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 
 // 凡例：地図と同じく、暗い（狭い）側ほど透ける
-document.documentElement.style.setProperty('--ramp', `linear-gradient(90deg, ${C.ramp[0]}22, ${C.ramp[2]}aa 50%, ${C.ramp[4]})`);
+document.documentElement.style.setProperty('--ramp', `linear-gradient(90deg, ${C.ramp[0]}55, ${C.ramp[2]}cc 50%, ${C.ramp[4]})`);
 
 const map = createMap('map');
 let app;
@@ -49,7 +49,7 @@ function direction(route) {
   return DIRS[Math.round(((deg + 360) % 360) / 45) % 8];
 }
 
-// 写真がないときの絵：ルートの形を辺ごとの朱で
+// 写真がないときの絵：ルートの形を辺ごとの見晴らしの色で
 function shapeSVG(route, json) {
   const fc = routeEdges(json, route);
   const all = fc.features.flatMap((f) => f.geometry.coordinates);

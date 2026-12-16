@@ -1,25 +1,26 @@
-// 案C「鳥瞰・朱の道」：場所に入ると地図が傾き、地形が立ち上がる（鳥瞰図）。候補は1本ずつ見せ、
-// その道を辺ごとに見晴らしの順位で塗る（薄い朱＝狭い → 濃い朱＝開けた）。道が出たら、まわりの点は薄くする（引き算）。
+// 案C「鳥瞰」を闇と光で：場所に入ると地図が傾き、地形が立ち上がる（鳥瞰図）。候補は1本ずつ見せ、
+// その道を辺ごとに見晴らしの順位で塗る（暗い紫＝狭い → 薄い黄＝開けた）。道が出たら、まわりの点は薄くする（引き算）。
 import { registerViewmapRecolor, registerDem, TOKYO_BOUNDS, VIEWMAP_ZOOM, EMPTY, outsideMask, circle, routeEdges } from './look.js';
 
+// 闇と光：狭い所は闇に沈み、開けた所ほど光る（2026-12-16 本人「最初に作った見晴らし図のように、闇と光で」）
 export const C = {
-  ground: '#E7EBE4', // 地（灰みの若葉色）
-  ink: '#262A2B',
-  sub: '#5E6661',
-  white: '#FFFFFF',
-  shadow: '#6F8A74', // 山の影
-  unknown: '#9AA39C',
-  ramp: ['#731C0B', '#A5331A', '#C45131', '#E07A55', '#F4A983'], // 朱：狭い（暗い）→ 開けた（明るい）。2026-12-14 本人の判断で向きを逆にした
+  ground: '#0C0F14', // 地（夜）
+  ink: '#ECE6D8', // 文字・線（月明かりの白）
+  sub: '#9A98A0',
+  edge: '#5A5E6E', // 道の縁（狭い区間の暗い紫も闇に埋もれないように）
+  unknown: '#55596A',
+  // 最初の見晴らし図（render_points.py）と同じ並び：暗い紫＝狭い → 赤紫 → 橙 → 薄い黄＝開けた
+  ramp: ['#28285A', '#772F68', '#C35555', '#F4995A', '#FFECA0'],
 };
 
-// 引いた縮尺では、狭い所を強く透かし（VIEWMAP_GAMMA）、下の地図を少し暗くして、開けた所が光って見えるようにする
-// （2026-12-15 本人「引いた時ほど見晴らしがいいところがわかりにくい」→ 案B）
+// 引いた縮尺では、狭い所を強く透かし（VIEWMAP_GAMMA）、開けた所が光って見えるようにする
+// （2026-12-15 本人「引いた時ほど見晴らしがいいところがわかりにくい」）
 const VIEWMAP_OPACITY = 1;
-const VIEWMAP_GAMMA = (z) => (z <= 10 ? 5 : z <= 12 ? 3.5 : 2.2);
-const PALE_DIM = ['interpolate', ['linear'], ['zoom'], 9, 0.72, 13, 1];
+const VIEWMAP_GAMMA = (z) => (z <= 10 ? 2.6 : z <= 12 ? 2.2 : 1.8);
+
 
 export function createMap(container) {
-  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.05, 1], VIEWMAP_GAMMA); // 暗い点ほど透けて小さく見える（2026-12-14 本人）
+  const vm = registerViewmapRecolor('vm-c', C.ramp, [0.2, 1], VIEWMAP_GAMMA); // 暗い点ほど透けて小さく見える（2026-12-14 本人）
   const dem = registerDem('dem-c');
   const map = new maplibregl.Map({
     container,
@@ -33,9 +34,10 @@ export function createMap(container) {
       },
       layers: [
         { id: 'bg', type: 'background', paint: { 'background-color': C.ground } },
-        { id: 'pale', type: 'raster', source: 'pale', paint: { 'raster-saturation': -0.45, 'raster-contrast': -0.1, 'raster-brightness-max': PALE_DIM, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 13, 0.5] } },
+        // 地理院の淡色地図を白黒反転して夜の地図にする（brightness-min > max で反転する）
+        { id: 'pale', type: 'raster', source: 'pale', paint: { 'raster-saturation': -1, 'raster-brightness-min': 0.36, 'raster-brightness-max': 0, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0.55, 13, 0.8] } },
         { id: 'shade', type: 'hillshade', source: 'shade',
-          paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 9, 0.55, 13, 0.85], 'hillshade-shadow-color': C.shadow, 'hillshade-highlight-color': '#FFFFFF', 'hillshade-accent-color': '#58705E', 'hillshade-illumination-direction': 315 } },
+          paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 9, 0.4, 13, 0.6], 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#3A4152', 'hillshade-accent-color': '#05070A', 'hillshade-illumination-direction': 315 } },
         { id: 'viewmap', type: 'raster', source: 'viewmap', paint: { 'raster-opacity': VIEWMAP_OPACITY, 'raster-opacity-transition': { duration: 600 }, 'raster-fade-duration': 0 } },
       ],
     },
@@ -54,9 +56,9 @@ export function addLayers(map) {
   map.addLayer({ id: 'ds-mask', type: 'fill', source: 'ds-mask', paint: { 'fill-color': C.ground, 'fill-opacity': 0.8 } });
   map.addLayer({ id: 'ds-rings', type: 'line', source: 'ds-rings', paint: { 'line-color': C.ink, 'line-width': 1.4, 'line-opacity': 0.6 } });
   const round = { 'line-join': 'round', 'line-cap': 'round' };
-  // 選んだ道：白い縁 → 辺ごとの朱
+  // 選んだ道：灰色の縁 → 辺ごとの見晴らしの色（狭い区間の暗い紫も、縁で道と分かる）
   map.addLayer({ id: 'ds-routes-casing', type: 'line', source: 'ds-routes', filter: ['get', 'selected'], layout: round,
-    paint: { 'line-color': C.white, 'line-width': 11 } });
+    paint: { 'line-color': C.edge, 'line-width': 10 } });
   map.addLayer({ id: 'ds-edges', type: 'line', source: 'ds-edges', layout: round,
     paint: {
       'line-width': 6,
@@ -65,7 +67,7 @@ export function addLayers(map) {
     } });
   map.addLayer({ id: 'ds-routes-hit', type: 'line', source: 'ds-routes', layout: round, paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 24 } });
   map.addLayer({ id: 'ds-start', type: 'circle', source: 'ds-start',
-    paint: { 'circle-radius': 8, 'circle-color': C.ink, 'circle-stroke-color': C.white, 'circle-stroke-width': 3, 'circle-pitch-alignment': 'map' } });
+    paint: { 'circle-radius': 8, 'circle-color': C.ink, 'circle-stroke-color': C.ground, 'circle-stroke-width': 3, 'circle-pitch-alignment': 'map' } });
 }
 
 /** 場所に入ったら地形を立てる。東京都では平らに */
@@ -97,14 +99,14 @@ export function setRoutes(map, routes, selected, json) {
 }
 
 export function setOverlay(map, on) {
-  for (const id of ['ds-rings', 'ds-routes-hit', 'ds-start']) { // 道の朱は歩くときも残す
+  for (const id of ['ds-rings', 'ds-routes-hit', 'ds-start']) { // 道の色は歩くときも残す
     map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
 }
 
 export function styleNav(map) {
   const set = (id, k, v) => { if (map.getLayer(id)) map.setPaintProperty(id, k, v); };
-  // 歩くときも、道は辺ごとの朱のまま見せたいので、nav.js の線は細い墨の芯にする
+  // 歩くときも、道は辺ごとの見晴らしの色のまま見せたいので、nav.js の線は細い白の芯にする
   set('sanpo-nav-route-casing', 'line-opacity', 0);
   set('sanpo-nav-route', 'line-opacity', 0);
   set('sanpo-nav-track', 'line-color', C.ink);
@@ -114,6 +116,6 @@ export function styleNav(map) {
   set('sanpo-nav-acc', 'fill-outline-color', C.ink);
   set('sanpo-nav-pos', 'circle-color', C.ink);
   set('sanpo-nav-pos', 'circle-radius', 9);
-  set('sanpo-nav-pos', 'circle-stroke-color', C.white);
+  set('sanpo-nav-pos', 'circle-stroke-color', C.ground);
   set('sanpo-nav-pos', 'circle-stroke-width', 3);
 }
