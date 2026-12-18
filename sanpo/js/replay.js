@@ -7,6 +7,7 @@
 // - coords: [[lon, lat], ...]  たどる線
 // - times:  coords と同じ長さの時刻（ms の数・Date・ISO 文字列）。歩いた記録なら渡す。無くてよい
 // - photos: File の配列。EXIF の位置（無ければ撮影時刻と times）で線の上の点を決め、そこで少し止まって見せる。
+//           どちらも無い写真（ストリートビューの画像など）は、再生の前に上から見た地図で、撮った所を線の上でタップして置く。
 //           写真はブラウザの中で読むだけで、どこにも送らない
 // - exaggeration: 高さの強調の倍率。省くと、線の上の標高差から決める（平らな所ほど大きく、1.5〜3倍。8倍では地形が壁のように見えた）
 // - colors: { done, rest } 線の色（たどった所・まだの所）。省くと下の既定の色
@@ -283,11 +284,7 @@ async function readPhotos(files, line, times) {
       const hit = line.locate([lon, lat], dTime);
       if (hit.dist <= 200) d = hit.d;
     }
-    if (d == null) d = dTime;
-    if (d == null) {
-      console.info('[replay] 線の上に置けない写真', file.name);
-      continue;
-    }
+    if (d == null) d = dTime; // それでも null なら、再生の前にタップで置く
     const src = await displayUrl(file, exifr);
     if (!src) {
       console.info('[replay] 表示できない写真', file.name);
@@ -295,7 +292,6 @@ async function readPhotos(files, line, times) {
     }
     out.push({ d, t, src, name: file.name });
   }
-  out.sort((a, b) => a.d - b.d);
   return out;
 }
 
@@ -366,6 +362,29 @@ function buildUi(container) {
   stopBtn.setAttribute('aria-label', '終わる');
   bar.append(playBtn, track, stopBtn);
 
+  // 写真と、撮った所をつなぐ線
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  Object.assign(svg.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', opacity: '0', transition: 'opacity 0.3s' });
+  const link = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  link.setAttribute('stroke', '#ffffff');
+  link.setAttribute('stroke-width', '2');
+  link.setAttribute('stroke-linecap', 'round');
+  svg.append(link);
+
+  // 置く手順の案内（再生の棒の代わりに出す）
+  const hint = el('div', {
+    position: 'absolute', left: '50%', bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+    transform: 'translateX(-50%)', display: 'none', alignItems: 'center', gap: '12px', whiteSpace: 'nowrap',
+    padding: '8px 8px 8px 16px', background: 'rgba(255,255,255,0.94)', color: '#222', borderRadius: '22px',
+    boxShadow: '0 1px 4px rgba(0,0,0,0.25)', pointerEvents: 'auto', fontSize: '14px',
+  });
+  const hintText = el('span', {});
+  const skipBtn = el('button', {
+    border: 'none', borderRadius: '16px', background: '#eee', color: '#222', fontSize: '13px',
+    padding: '6px 12px', cursor: 'pointer',
+  }, { type: 'button', textContent: '置かない' });
+  hint.append(hintText, skipBtn);
+
   const photo = el('div', {
     position: 'absolute', left: '50%', top: 'calc(9% + env(safe-area-inset-top, 0px))', transform: 'translateX(-50%) scale(0.96)', transformOrigin: '50% 0',
     opacity: '0', transition: 'opacity 0.3s, transform 0.3s', pointerEvents: 'none',
@@ -374,7 +393,7 @@ function buildUi(container) {
   const img = el('img', { display: 'block', maxWidth: 'min(88vw, 720px)', maxHeight: '46vh', borderRadius: '2px' }, { alt: '' });
   photo.append(img);
 
-  root.append(photo, bar);
+  root.append(svg, photo, bar, hint);
   if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
   container.append(root);
 
@@ -388,11 +407,35 @@ function buildUi(container) {
       playBtn.setAttribute('aria-label', label);
     },
     setProgress(p) { fill.style.width = `${(p * 100).toFixed(1)}%`; },
-    showPhoto(src) {
+    showPhoto(src, { small = false } = {}) {
+      img.style.maxHeight = small ? '26vh' : '46vh';
       if (src) img.src = src;
+      if (!src) svg.style.opacity = '0';
       photo.style.opacity = src ? '1' : '0';
       photo.style.transform = `translateX(-50%) scale(${src ? 1 : 0.96})`;
       photo.dataset.shown = src ? '1' : '';
+    },
+    // 写真の下の辺の真ん中から、画面の点 pt（地図の容器の中の座標）へ線を引く。r は点の手前で止める長さ
+    link(pt, r = 0) {
+      if (!pt || photo.style.opacity !== '1') { svg.style.opacity = '0'; return; }
+      const box = root.getBoundingClientRect();
+      const c = photo.getBoundingClientRect();
+      const x1 = c.left + c.width / 2 - box.left;
+      const y1 = c.bottom - box.top;
+      const L = Math.hypot(pt.x - x1, pt.y - y1);
+      if (L <= r + 4) { svg.style.opacity = '0'; return; }
+      const k = (L - r) / L;
+      link.setAttribute('x1', x1); link.setAttribute('y1', y1);
+      link.setAttribute('x2', x1 + (pt.x - x1) * k); link.setAttribute('y2', y1 + (pt.y - y1) * k);
+      svg.style.opacity = '1';
+    },
+    cardBottom() { return photo.getBoundingClientRect().bottom - root.getBoundingClientRect().top; },
+    // 置く手順のあいだは再生の棒を隠して案内を出す。text が null なら戻す
+    hint(text, onSkip) {
+      hint.style.display = text ? 'flex' : 'none';
+      bar.style.display = text ? 'none' : 'flex';
+      hintText.textContent = text || '';
+      skipBtn.onclick = onSkip || null;
     },
     onPlay(fn) { playBtn.onclick = fn; },
     onStop(fn) { stopBtn.onclick = fn; },
@@ -405,6 +448,23 @@ function dotMarker(maplibregl, lngLat, { size, fill, border }) {
     border: `2px solid ${border}`, boxSizing: 'border-box', boxShadow: '0 0 2px rgba(0,0,0,0.4)',
   });
   return new maplibregl.Marker({ element: e }).setLngLat(lngLat);
+}
+
+// 撮った所に置く写真の丸。外の要素は MapLibre が動かすので、大きくするのは中の要素
+function photoMarker(maplibregl, lngLat, src) {
+  const outer = el('div', { width: '30px', height: '30px' });
+  const inner = el('div', {
+    width: '100%', height: '100%', borderRadius: '50%', border: '2px solid #fff', boxSizing: 'border-box',
+    background: `#333 url("${src}") center / cover no-repeat`, boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
+    transition: 'transform 0.3s',
+  });
+  outer.append(inner);
+  const m = new maplibregl.Marker({ element: outer }).setLngLat(lngLat);
+  m.setActive = (on) => {
+    inner.style.transform = on ? 'scale(1.8)' : 'scale(1)';
+    outer.style.zIndex = on ? '3' : '';
+  };
+  return m;
 }
 
 // ---------------------------------------------------------------- 再生
@@ -433,9 +493,12 @@ export function startReplay(map, opts = {}) {
     }
   }
 
+  let cancelPlacing = null; // 置く手順の途中なら、その待ちを解く
+
   function stop() {
     if (stopped) return;
     stopped = true;
+    cancelPlacing?.();
     cancelAnimationFrame(raf);
     map.stop();
     ui?.root.remove();
@@ -471,7 +534,6 @@ export function startReplay(map, opts = {}) {
       Number.isFinite(opts.exaggeration) ? opts.exaggeration : suggestExaggeration(coords).catch(() => 3),
     ]);
     if (stopped) { photos.forEach((p) => URL.revokeObjectURL(p.src)); return; }
-    Object.assign(info, { exaggeration, lengthM: Math.round(line.length), photos: photos.map((p) => ({ name: p.name, d: Math.round(p.d) })) });
     photos.forEach((p) => urls.push(p.src));
 
     // 地形・陰影・線
@@ -501,9 +563,53 @@ export function startReplay(map, opts = {}) {
     map.addLayer({ id: ID.line, type: 'line', source: ID.route, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': 5, 'line-gradient': gradient(0) } });
     map.setMaxPitch(Math.max(saved.maxPitch, 75));
 
-    for (const p of photos) {
-      markers.push(dotMarker(maplibregl, line.pointAt(p.d), { size: 12, fill: '#fff', border: '#333' }).addTo(map));
+    ui = buildUi(map.getContainer());
+    const addPhotoMarker = (p) => {
+      p.marker = photoMarker(maplibregl, line.pointAt(p.d), p.src).addTo(map);
+      markers.push(p.marker);
+    };
+    photos.filter((p) => p.d != null).forEach(addPhotoMarker);
+
+    // 位置の分からない写真は、上から見た地図で撮った所をタップして置く（線のいちばん近い所に寄せる）
+    const unplaced = photos.filter((p) => p.d == null);
+    if (unplaced.length) {
+      const bounds = line.pts.reduce((bb, p) => bb.extend(p), new maplibregl.LngLatBounds(line.pts[0], line.pts[0]));
+      for (const [i, p] of unplaced.entries()) {
+        ui.showPhoto(p.src, { small: true });
+        ui.hint(`撮った所を線の上でタップ（${i + 1}/${unplaced.length}）`);
+        await new Promise((r) => setTimeout(r, 350)); // 写真の大きさが決まってから地図を合わせる
+        if (i === 0) {
+          const top = Math.round(ui.cardBottom() + 30);
+          const cam = map.cameraForBounds(bounds, { padding: { top, bottom: 110, left: 40, right: 40 } });
+          if (cam) map.easeTo({ center: cam.center, zoom: cam.zoom, bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 900 });
+        }
+        p.d = await new Promise((resolve) => {
+          const done = (d) => {
+            map.off('click', onClick);
+            map.off('move', onMove);
+            cancelPlacing = null;
+            resolve(d);
+          };
+          const onClick = (e) => done(line.locate([e.lngLat.lng, e.lngLat.lat]).d);
+          const onMove = () => ui.link(null);
+          map.on('click', onClick);
+          map.on('move', onMove);
+          ui.hint(`撮った所を線の上でタップ（${i + 1}/${unplaced.length}）`, () => done(null));
+          cancelPlacing = () => done(null);
+        });
+        if (stopped) return;
+        if (p.d != null) {
+          addPhotoMarker(p);
+          ui.link(map.project(line.pointAt(p.d)), 22);
+          await new Promise((r) => setTimeout(r, 700)); // 置いた所を少し見せる
+        }
+      }
+      ui.hint(null);
+      ui.showPhoto(null);
     }
+    photos.splice(0, photos.length, ...photos.filter((p) => p.d != null).sort((a, b) => a.d - b.d));
+    Object.assign(info, { exaggeration, lengthM: Math.round(line.length), photos: photos.map((p) => ({ name: p.name, d: Math.round(p.d) })) });
+
     const me = dotMarker(maplibregl, line.pts[0], { size: 16, fill: COLOR_DONE, border: '#fff' }).addTo(map);
     markers.push(me);
 
@@ -522,7 +628,6 @@ export function startReplay(map, opts = {}) {
     const zoom = Math.min(16.5, Math.max(14.8, 15.6 + Math.log2(Math.min(rect.width, rect.height) / 600)));
     const heading = (d) => bearingDeg(line.pointAt(d - 30), line.pointAt(d + 90));
 
-    ui = buildUi(map.getContainer());
     let state = 'paused';
     let seg = 0;
     let segT = 0;
@@ -544,14 +649,14 @@ export function startReplay(map, opts = {}) {
       const s = segs[seg];
       if (photoT >= 0) {
         photoT += dt;
-        if (photoT >= PHOTO_SEC) { photoT = -1; ui.showPhoto(null); seg++; segT = 0; }
+        if (photoT >= PHOTO_SEC) { photoT = -1; showAt(-1); seg++; segT = 0; }
       } else {
         segT += dt;
         const u = s.sec ? segT / s.sec : 1;
         d = s.from + (s.to - s.from) * trapezoid(u, s.ramp);
         if (u >= 1) {
           d = s.to;
-          if (seg < segs.length - 1) { photoT = 0; ui.showPhoto(photos[seg].src); } else { finish(); return; }
+          if (seg < segs.length - 1) { photoT = 0; showAt(seg); } else { finish(); return; }
         }
       }
       const target = heading(d);
@@ -560,12 +665,23 @@ export function startReplay(map, opts = {}) {
       me.setLngLat(line.pointAt(d));
       map.setPaintProperty(ID.line, 'line-gradient', gradient(d / line.length));
       ui.setProgress(d / line.length);
+      if (photoT >= 0) ui.link(map.project(line.pointAt(d)), 30);
       raf = requestAnimationFrame(frame);
+    }
+
+    // i 枚目の写真を出し、撮った所の丸を大きくする（-1 で戻す）。写真のあいだは今の点を隠して丸を見せる
+    let active = -1;
+    function showAt(i) {
+      if (active >= 0) photos[active].marker?.setActive(false);
+      active = i;
+      if (i >= 0) photos[i].marker?.setActive(true);
+      me.getElement().style.opacity = i >= 0 ? '0' : '1';
+      ui.showPhoto(i >= 0 ? photos[i].src : null);
     }
 
     function play() {
       if (stopped) return;
-      if (state === 'done') { seg = 0; segT = 0; photoT = -1; d = 0; bearing = heading(0); intro().then(play); return; }
+      if (state === 'done') { showAt(-1); seg = 0; segT = 0; photoT = -1; d = 0; bearing = heading(0); intro().then(play); return; }
       state = 'playing';
       ui.setPlaying(state);
       setInteractive(false);
