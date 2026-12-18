@@ -118,6 +118,7 @@ body[data-mode="walk"] .walkcap { display: block; }
 .walkcap .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .ghost { min-height: var(--tap); min-width: 96px; padding: 0 18px; border: 2px solid var(--ink); border-radius: 22px; background: var(--paper); font-weight: 600; }
 .off { position: fixed; z-index: 4; left: 16px; right: 16px; top: calc(12px + env(safe-area-inset-top)); margin: 0; padding: 10px 14px; border-radius: 22px; background: var(--ink); color: var(--on-ink); font-weight: 700; text-align: center; }
+body:not([data-mode="walk"]) .off { display: none; } /* 歩くのを終えたあと（3D 再生など）に残さない */
 body[data-mode="replay"] .replay-close { display: block; position: fixed; z-index: 6; right: 8px; top: calc(8px + env(safe-area-inset-top)); }
 
 /* 記録 */
